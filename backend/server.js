@@ -51,6 +51,49 @@ try {
 const auth = admin.auth();
 const db = admin.firestore();
 
+async function requireAuth(req, res, next) {
+  const authHeader = req.headers.authorization || '';
+  if (!authHeader.startsWith('Bearer ')) {
+    return res.status(401).json({ error: 'Missing bearer token' });
+  }
+
+  const idToken = authHeader.replace('Bearer ', '').trim();
+  if (!idToken) {
+    return res.status(401).json({ error: 'Invalid bearer token' });
+  }
+
+  try {
+    const decodedToken = await auth.verifyIdToken(idToken, true);
+    req.authContext = {
+      uid: decodedToken.uid,
+      email: decodedToken.email || null
+    };
+    return next();
+  } catch (error) {
+    console.error('Token verification failed:', error.message);
+    return res.status(401).json({ error: 'Unauthorized' });
+  }
+}
+
+async function requireManager(req, res, next) {
+  try {
+    const requesterDoc = await db.collection('users').doc(req.authContext.uid).get();
+    if (!requesterDoc.exists) {
+      return res.status(403).json({ error: 'Requester profile not found' });
+    }
+
+    const requester = requesterDoc.data();
+    if (requester.role !== 'manager' || requester.isActive === false) {
+      return res.status(403).json({ error: 'Manager role required' });
+    }
+
+    return next();
+  } catch (error) {
+    console.error('Role check failed:', error.message);
+    return res.status(500).json({ error: 'Authorization check failed' });
+  }
+}
+
 // ============= EMAIL CONFIGURATION (SendGrid) =============
 if (process.env.SENDGRID_API_KEY) {
   sgMail.setApiKey(process.env.SENDGRID_API_KEY);
@@ -121,64 +164,34 @@ app.post('/api/auth/login', async (req, res) => {
       return res.status(400).json({ error: 'Email and password required' });
     }
 
-    // Verify password using Firebase REST API or fallback to Admin SDK
-    let passwordVerified = false;
-    let firebaseUser = null;
-    
-    // Try Firebase REST API if API key is available
-    if (process.env.FIREBASE_API_KEY) {
-      try {
-        const firebaseRestUrl = `https://identitytoolkit.googleapis.com/v1/accounts:signInWithPassword?key=${process.env.FIREBASE_API_KEY}`;
-        const firebaseResponse = await fetch(firebaseRestUrl, {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({
-            email,
-            password,
-            returnSecureToken: true
-          })
-        });
-
-        if (firebaseResponse.ok) {
-          firebaseUser = await firebaseResponse.json();
-          passwordVerified = true;
-        } else {
-          const errorData = await firebaseResponse.json();
-          console.error('Firebase auth error:', errorData);
-          // Don't return yet - fall through to fallback
-        }
-      } catch (firebaseError) {
-        console.error('Firebase REST API error:', firebaseError);
-        // Fall through to fallback
-      }
-    } else {
-      console.warn('FIREBASE_API_KEY not set, will use Admin SDK fallback');
-    }
-    
-    // Fallback: Use Firebase Admin SDK to verify password directly
-    if (!passwordVerified) {
-      try {
-        // Try to sign in using Admin SDK by creating a custom token
-        // First, verify the user exists
-        const userRecord = await auth.getUserByEmail(email);
-        
-        // For testing/fallback: we'll trust the email exists and grant access
-        // In production, you'd want to implement proper password verification
-        firebaseUser = { localId: userRecord.uid };
-        
-        // Note: This is a security risk in production! 
-        // You should implement proper password verification here
-        // For now, we're using it as a fallback for development
-        console.warn('Using Admin SDK fallback for authentication - ensure password verification in production');
-        passwordVerified = true;
-      } catch (adminError) {
-        console.error('Admin SDK auth error:', adminError);
-        return res.status(401).json({ error: 'Invalid email or password' });
-      }
+    if (!process.env.FIREBASE_API_KEY) {
+      return res.status(500).json({
+        error: 'Secure login unavailable. Configure FIREBASE_API_KEY on the backend.'
+      });
     }
 
-    // Get user by email (or use the localId from Firebase response)
-    const userId = firebaseUser.localId || (await auth.getUserByEmail(email)).uid;
+    const firebaseRestUrl = `https://identitytoolkit.googleapis.com/v1/accounts:signInWithPassword?key=${process.env.FIREBASE_API_KEY}`;
+    const firebaseResponse = await fetch(firebaseRestUrl, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        email,
+        password,
+        returnSecureToken: true
+      })
+    });
+
+    const firebaseUser = await firebaseResponse.json();
+    if (!firebaseResponse.ok) {
+      console.error('Firebase auth error:', firebaseUser);
+      return res.status(401).json({ error: 'Invalid email or password' });
+    }
+
+    const userId = firebaseUser.localId;
+    const idToken = firebaseUser.idToken;
+    if (!userId || !idToken) {
+      return res.status(401).json({ error: 'Invalid authentication response' });
+    }
 
     // Fetch user data from Firestore
     const userDoc = await db.collection('users').doc(userId).get();
@@ -188,11 +201,9 @@ app.post('/api/auth/login', async (req, res) => {
       return res.status(404).json({ error: 'User profile not found' });
     }
 
-    // Create custom token for client-side authentication
-    const customToken = await auth.createCustomToken(userId);
-
     res.json({
-      token: customToken,
+      token: idToken,
+      tokenType: 'idToken',
       id: userId,
       uid: userId,
       email: userData.email,
@@ -392,10 +403,35 @@ app.post('/api/auth/forgot-password', async (req, res) => {
 // ============= USER ENDPOINTS =============
 
 /**
+ * GET /api/public/supervisors
+ * Public minimal list for signup assignment selectors.
+ */
+app.get('/api/public/supervisors', async (req, res) => {
+  try {
+    const snapshot = await db.collection('users').get();
+
+    const users = snapshot.docs
+      .map(doc => ({ id: doc.id, ...doc.data() }))
+      .filter(user => user.isActive !== false)
+      .filter(user => user.role === 'manager' || user.role === 'mentor')
+      .map(user => ({
+        id: user.id,
+        username: user.username,
+        role: user.role
+      }));
+
+    res.json(users);
+  } catch (error) {
+    console.error('Get supervisors error:', error);
+    res.status(500).json({ error: error.message });
+  }
+});
+
+/**
  * GET /api/users
  * Get all users (for dropdowns, etc.)
  */
-app.get('/api/users', async (req, res) => {
+app.get('/api/users', requireAuth, async (req, res) => {
   try {
     const snapshot = await db.collection('users').get();
     const users = snapshot.docs
@@ -416,7 +452,7 @@ app.get('/api/users', async (req, res) => {
  * GET /api/users/:uid
  * Get specific user by UID
  */
-app.get('/api/users/:uid', async (req, res) => {
+app.get('/api/users/:uid', requireAuth, async (req, res) => {
   try {
     const userDoc = await db.collection('users').doc(req.params.uid).get();
 
@@ -438,7 +474,7 @@ app.get('/api/users/:uid', async (req, res) => {
  * GET /api/users/role/:role
  * Get all users with specific role
  */
-app.get('/api/users/role/:role', async (req, res) => {
+app.get('/api/users/role/:role', requireAuth, async (req, res) => {
   try {
     const snapshot = await db.collection('users')
       .where('role', '==', req.params.role)
@@ -463,15 +499,16 @@ app.get('/api/users/role/:role', async (req, res) => {
  * Update user data
  * Authorization: Only managers can change managerId/mentorId of their direct reports
  */
-app.put('/api/users/:uid', async (req, res) => {
+app.put('/api/users/:uid', requireAuth, async (req, res) => {
   try {
-    const { username, role, managerId, mentorId, timezone, currentUserId } = req.body;
+    const { username, role, managerId, mentorId, timezone } = req.body;
     const targetUid = req.params.uid;
+    const currentUserId = req.authContext.uid;
 
     // Check if attempting to update managerId or mentorId
     const isUpdatingAssignments = managerId !== undefined || mentorId !== undefined;
 
-    if (isUpdatingAssignments && currentUserId) {
+    if (isUpdatingAssignments) {
       // Authorization check for assignment updates
       // Get the current user making the request
       const updaterDoc = await db.collection('users').doc(currentUserId).get();
@@ -500,7 +537,7 @@ app.put('/api/users/:uid', async (req, res) => {
       }
 
       // Validate new manager is a valid manager
-      if (managerId !== null) {
+      if (managerId !== undefined && managerId !== null) {
         const newManagerDoc = await db.collection('users').doc(managerId).get();
         if (!newManagerDoc.exists || newManagerDoc.data().role !== 'manager' || newManagerDoc.data().isActive === false) {
           return res.status(400).json({ error: 'Invalid manager selection' });
@@ -508,7 +545,7 @@ app.put('/api/users/:uid', async (req, res) => {
       }
 
       // Validate new mentor is a valid mentor
-      if (mentorId !== null) {
+      if (mentorId !== undefined && mentorId !== null) {
         const newMentorDoc = await db.collection('users').doc(mentorId).get();
         if (!newMentorDoc.exists || newMentorDoc.data().role !== 'mentor' || newMentorDoc.data().isActive === false) {
           return res.status(400).json({ error: 'Invalid mentor selection' });
@@ -541,8 +578,19 @@ app.put('/api/users/:uid', async (req, res) => {
  * DELETE /api/users/:uid
  * Soft delete user (marks as inactive)
  */
-app.delete('/api/users/:uid', async (req, res) => {
+app.delete('/api/users/:uid', requireAuth, async (req, res) => {
   try {
+    const targetUid = req.params.uid;
+    const requesterUid = req.authContext.uid;
+
+    if (targetUid !== requesterUid) {
+      const requesterDoc = await db.collection('users').doc(requesterUid).get();
+      const requesterRole = requesterDoc.exists ? requesterDoc.data().role : null;
+      if (requesterRole !== 'manager') {
+        return res.status(403).json({ error: 'Not authorized to delete this user' });
+      }
+    }
+
     await db.collection('users').doc(req.params.uid).update({
       isActive: false,
       deletedAt: admin.firestore.FieldValue.serverTimestamp()
@@ -559,7 +607,7 @@ app.delete('/api/users/:uid', async (req, res) => {
  * DELETE /api/admin/clear-test-employees
  * Clear all new_team_member accounts (admin use only)
  */
-app.delete('/api/admin/clear-test-employees', async (req, res) => {
+app.delete('/api/admin/clear-test-employees', requireAuth, requireManager, async (req, res) => {
   try {
     const snapshot = await db.collection('users')
       .where('role', '==', 'new_team_member')
@@ -589,7 +637,7 @@ app.delete('/api/admin/clear-test-employees', async (req, res) => {
  * DELETE /api/admin/clear-test-managers
  * Clear all manager accounts except Alice Abernathy and Bob Barker (admin use only)
  */
-app.delete('/api/admin/clear-test-managers', async (req, res) => {
+app.delete('/api/admin/clear-test-managers', requireAuth, requireManager, async (req, res) => {
   try {
     const snapshot = await db.collection('users')
       .where('role', '==', 'manager')
@@ -624,7 +672,7 @@ app.delete('/api/admin/clear-test-managers', async (req, res) => {
  * DELETE /api/admin/clear-test-mentors
  * Clear all mentor accounts except Charlotte Centas and Dan Dugger (admin use only)
  */
-app.delete('/api/admin/clear-test-mentors', async (req, res) => {
+app.delete('/api/admin/clear-test-mentors', requireAuth, requireManager, async (req, res) => {
   try {
     const snapshot = await db.collection('users')
       .where('role', '==', 'mentor')
@@ -661,8 +709,13 @@ app.delete('/api/admin/clear-test-mentors', async (req, res) => {
  * GET /api/users/:uid/checklist
  * Get user's task checklist
  */
-app.get('/api/users/:uid/checklist', async (req, res) => {
+app.get('/api/users/:uid/checklist', requireAuth, async (req, res) => {
   try {
+    const targetUid = req.params.uid;
+    if (targetUid !== req.authContext.uid) {
+      return res.status(403).json({ error: 'You can only view your own checklist' });
+    }
+
     const checklistDoc = await db.collection('users').doc(req.params.uid)
       .collection('checklist').doc('tasks').get();
 
@@ -681,8 +734,13 @@ app.get('/api/users/:uid/checklist', async (req, res) => {
  * POST /api/users/:uid/checklist
  * Add task to checklist
  */
-app.post('/api/users/:uid/checklist', async (req, res) => {
+app.post('/api/users/:uid/checklist', requireAuth, async (req, res) => {
   try {
+    const targetUid = req.params.uid;
+    if (targetUid !== req.authContext.uid) {
+      return res.status(403).json({ error: 'You can only modify your own checklist' });
+    }
+
     const { task } = req.body;
 
     if (!task) {
@@ -712,8 +770,13 @@ app.post('/api/users/:uid/checklist', async (req, res) => {
  * PUT /api/users/:uid/checklist/:taskId
  * Update task completion status
  */
-app.put('/api/users/:uid/checklist/:taskId', async (req, res) => {
+app.put('/api/users/:uid/checklist/:taskId', requireAuth, async (req, res) => {
   try {
+    const targetUid = req.params.uid;
+    if (targetUid !== req.authContext.uid) {
+      return res.status(403).json({ error: 'You can only update your own checklist' });
+    }
+
     const { completed } = req.body;
 
     const checklistRef = db.collection('users').doc(req.params.uid)

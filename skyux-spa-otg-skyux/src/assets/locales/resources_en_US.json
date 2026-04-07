@@ -1,0 +1,18 @@
+{
+  "example_string": {
+    "message": "This is an example string",
+    "_description": "The _description property gives context to the translator as to how the string is used in the product"
+  },
+  "app_nav_dashboard": {
+    "message": "Dashboard",
+    "_description": "The text for the dashboard top-level navigation item"
+  },
+  "app_nav_sign_in": {
+    "message": "Sign in",
+    "_description": "The text for the sign in top-level navigation item"
+  },
+  "home_title": {
+    "message": "OTG Onboarding Tracker",
+    "_description": "Title for the home component"
+  }
+}

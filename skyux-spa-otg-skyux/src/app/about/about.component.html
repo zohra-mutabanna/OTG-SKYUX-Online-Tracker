@@ -1,0 +1,77 @@
+<app-nav>
+</app-nav>
+
+<main>
+  <sky-fluid-grid>
+    <sky-row>
+      <sky-column [screenMedium]="8">
+        <h1>Your onboarding dashboard</h1>
+
+        <sky-alert *ngIf="isLocalDemo" alertType="warning">
+          LOCAL DEMO MODE: This session uses local mock auth and local test data.
+        </sky-alert>
+
+        <sky-alert *ngIf="statusMessage" alertType="success">
+          {{ statusMessage }}
+        </sky-alert>
+
+        <sky-key-info [layout]="'horizontal'">
+          <sky-key-info-value>
+            {{ currentUser?.username }}
+          </sky-key-info-value>
+          <sky-key-info-label>
+            {{ currentUser?.role }}
+          </sky-key-info-label>
+        </sky-key-info>
+
+        <div class="sky-margin-stacked-large">
+          <h3>Checklist</h3>
+          <div *ngFor="let task of getChecklist(); let i = index" class="sky-margin-stacked-small">
+            <label>
+              <input
+                type="checkbox"
+                [checked]="checklistState[i]"
+                (change)="onChecklistToggle(i, $any($event.target).checked)"
+              />
+              {{ task }}
+            </label>
+          </div>
+          <p class="sky-text-deemphasized">
+            {{ completedCount() }} / {{ getChecklist().length }} completed
+          </p>
+        </div>
+      </sky-column>
+
+      <sky-column [screenMedium]="4">
+        <h3>Team context</h3>
+
+        <div *ngIf="currentUser?.role === 'new_team_member'">
+          <p><strong>Manager:</strong> {{ managerName() }}</p>
+          <p><strong>Mentor:</strong> {{ mentorName() }}</p>
+        </div>
+
+        <div *ngIf="currentUser?.role === 'mentor'">
+          <p><strong>Assigned members:</strong></p>
+          <ul>
+            <li *ngFor="let user of teamMembersForMentor()">{{ user.username }}</li>
+          </ul>
+          <p *ngIf="teamMembersForMentor().length === 0">No members assigned.</p>
+        </div>
+
+        <div *ngIf="currentUser?.role === 'manager'">
+          <p><strong>Direct and indirect reports:</strong></p>
+          <ul>
+            <li *ngFor="let user of directReportsForManager()">
+              {{ user.username }} ({{ user.role }})
+            </li>
+          </ul>
+          <p *ngIf="directReportsForManager().length === 0">No reports assigned.</p>
+        </div>
+
+        <button class="sky-btn sky-btn-default sky-margin-stacked-top-large" (click)="logout()" type="button">
+          Log out
+        </button>
+      </sky-column>
+    </sky-row>
+  </sky-fluid-grid>
+</main>

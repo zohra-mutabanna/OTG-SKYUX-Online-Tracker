@@ -1,0 +1,140 @@
+<main>
+  <sky-fluid-grid>
+    <sky-row>
+      <sky-column [screenMedium]="8" [screenLarge]="6">
+        <h1>
+          OTG Onboarding Tracker
+        </h1>
+        <p>
+          Blackbaud-friendly onboarding demo using SKY UX and a secure backend API.
+        </p>
+
+        <sky-alert *ngIf="isLocalDemo" alertType="warning">
+          LOCAL DEMO MODE: Authentication and data are running on a local mock backend only.
+        </sky-alert>
+
+        <sky-alert *ngIf="loginMessage" alertType="danger">
+          {{ loginMessage }}
+        </sky-alert>
+
+        <form #loginForm="ngForm" (ngSubmit)="onLogin()">
+          <div class="sky-form-group">
+            <label class="sky-control-label" for="login-email">Email</label>
+            <input
+              id="login-email"
+              class="sky-form-control"
+              type="email"
+              name="loginEmail"
+              [(ngModel)]="loginEmail"
+              required
+            />
+          </div>
+
+          <div class="sky-form-group">
+            <label class="sky-control-label" for="login-password">Password</label>
+            <input
+              id="login-password"
+              class="sky-form-control"
+              type="password"
+              name="loginPassword"
+              [(ngModel)]="loginPassword"
+              required
+            />
+          </div>
+
+          <button class="sky-btn sky-btn-primary" [disabled]="loadingLogin || loginForm.invalid" type="submit">
+            {{ loadingLogin ? 'Signing in...' : 'Sign in' }}
+          </button>
+          <button class="sky-btn sky-btn-link" type="button" (click)="showSignup = !showSignup">
+            {{ showSignup ? 'Cancel account creation' : 'Create account' }}
+          </button>
+        </form>
+
+        <section *ngIf="showSignup" style="margin-top: 2rem;">
+          <h2>Create account</h2>
+
+          <sky-alert *ngIf="signupMessage" alertType="warning">
+            {{ signupMessage }}
+          </sky-alert>
+
+          <form #signupForm="ngForm" (ngSubmit)="onSignup()">
+            <div class="sky-form-group">
+              <label class="sky-control-label" for="signup-username">Username</label>
+              <input
+                id="signup-username"
+                class="sky-form-control"
+                type="text"
+                name="signupUsername"
+                [(ngModel)]="signupUsername"
+                required
+              />
+            </div>
+
+            <div class="sky-form-group">
+              <label class="sky-control-label" for="signup-email">Email</label>
+              <input
+                id="signup-email"
+                class="sky-form-control"
+                type="email"
+                name="signupEmail"
+                [(ngModel)]="signupEmail"
+                required
+              />
+            </div>
+
+            <div class="sky-form-group">
+              <label class="sky-control-label" for="signup-password">Password</label>
+              <input
+                id="signup-password"
+                class="sky-form-control"
+                type="password"
+                name="signupPassword"
+                [(ngModel)]="signupPassword"
+                required
+              />
+            </div>
+
+            <div class="sky-form-group">
+              <label class="sky-control-label" for="signup-role">Role</label>
+              <select id="signup-role" class="sky-form-control" name="signupRole" [(ngModel)]="signupRole">
+                <option value="new_team_member">New Team Member</option>
+                <option value="mentor">Mentor</option>
+                <option value="manager">Manager</option>
+              </select>
+            </div>
+
+            <div class="sky-form-group" *ngIf="requiresManager()">
+              <label class="sky-control-label" for="signup-manager">Manager</label>
+              <select
+                id="signup-manager"
+                class="sky-form-control"
+                name="signupManager"
+                [(ngModel)]="signupManagerId"
+              >
+                <option [ngValue]="undefined">-- No Manager --</option>
+                <option *ngFor="let manager of managers" [ngValue]="manager.id">{{ manager.username }}</option>
+              </select>
+            </div>
+
+            <div class="sky-form-group" *ngIf="requiresMentor()">
+              <label class="sky-control-label" for="signup-mentor">Mentor</label>
+              <select
+                id="signup-mentor"
+                class="sky-form-control"
+                name="signupMentor"
+                [(ngModel)]="signupMentorId"
+              >
+                <option [ngValue]="undefined">-- No Mentor --</option>
+                <option *ngFor="let mentor of mentors" [ngValue]="mentor.id">{{ mentor.username }}</option>
+              </select>
+            </div>
+
+            <button class="sky-btn sky-btn-primary" [disabled]="loadingSignup || signupForm.invalid" type="submit">
+              {{ loadingSignup ? 'Creating account...' : 'Create account' }}
+            </button>
+          </form>
+        </section>
+      </sky-column>
+    </sky-row>
+  </sky-fluid-grid>
+</main>

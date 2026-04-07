@@ -53,8 +53,9 @@ cp .env.example .env
 ```
 
 2. Edit `backend/.env`:
-```
+
 FIREBASE_SERVICE_ACCOUNT=<leave as is, it will use serviceAccountKey.json>
+FIREBASE_API_KEY=<firebase web api key from project settings>
 FRONTEND_URL=http://localhost:3000
 PORT=3000
 NODE_ENV=development
